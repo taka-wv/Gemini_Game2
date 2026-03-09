@@ -1,0 +1,330 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <title>ネオン・ブロック・アボイド</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no, viewport-fit=cover">
+  <style>
+    :root {
+      --bg-color: #0a0e17; /* 背景：深い紺色 */
+      --canvas-bg: #111; /* キャンバス背景：ほぼ黒 */
+      --player-color: #00d2ff; /* プレイヤー：鮮やかな水色 */
+      --obstacle-color: #ff3f34; /* 障害物：鮮やかな赤 */
+      --text-color: #fff; /* テキスト：白 */
+      --main-font: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    }
+
+    body {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      min-height: 100vh;
+      font-family: var(--main-font);
+      background-color: var(--bg-color);
+      color: var(--text-color);
+      margin: 0;
+      padding: 10px;
+      box-sizing: border-box;
+      overflow: hidden; /* スマホでのスクロール防止 */
+    }
+
+    h1 {
+      margin: 0 0 10px 0;
+      font-size: 1.5rem;
+      text-shadow: 0 0 10px var(--player-color);
+    }
+
+    /* ゲーム画面全体を囲むコンテナ */
+    #game-container {
+      position: relative;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      width: 100%;
+      max-width: 400px; /* PCでの最大幅 */
+    }
+
+    canvas {
+      background-color: var(--canvas-bg);
+      border-radius: 12px;
+      box-shadow: 0 0 20px rgba(0, 210, 255, 0.4); /* ネオン風の影 */
+      width: 100%; /* スマホ画面幅に合わせる */
+      height: auto; /* アスペクト比を維持 */
+      aspect-ratio: 4 / 5.5; /* キャンバスのアスペクト比 (width/height) */
+      touch-action: none; /* スマホでのデフォルト操作（スクロール等）を無効化 */
+    }
+
+    #ui-layer {
+      margin-top: 10px;
+      width: 100%;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      text-align: center;
+    }
+
+    p {
+      margin: 0;
+      font-size: 0.9rem;
+      opacity: 0.8;
+      line-height: 1.4;
+    }
+
+    /* リスタートボタン */
+    #restartBtn {
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      transform: translate(-50%, -50%); /* 中央配置 */
+      display: none; /* 初期状態は非表示 */
+      padding: 15px 30px;
+      font-size: 1.2rem;
+      font-weight: bold;
+      cursor: pointer;
+      background: linear-gradient(135deg, #00d2ff 0%, #3a7bd5 100%);
+      color: white;
+      border: none;
+      border-radius: 50px;
+      box-shadow: 0 4px 15px rgba(0, 210, 255, 0.5);
+      transition: transform 0.1s ease, box-shadow 0.2s ease;
+      z-index: 10;
+    }
+
+    #restartBtn:active {
+      transform: translate(-50%, -50%) scale(0.95); /* クリック時の凹み */
+      box-shadow: 0 2px 5px rgba(0, 210, 255, 0.5);
+    }
+
+    /* メディアクエリ：小さな画面（スマホ）用の調整 */
+    @media (max-width: 480px) {
+      h1 { font-size: 1.2rem; }
+      p { font-size: 0.8rem; }
+      #restartBtn { padding: 12px 24px; font-size: 1rem; }
+    }
+  </style>
+</head>
+<body>
+
+  <h1>ネオン・ブロック・アボイド</h1>
+
+  <div id="game-container">
+    <canvas id="gameCanvas" width="400" height="550"></canvas>
+    <button id="restartBtn" onclick="resetGame()">再挑戦！</button>
+    
+    <div id="ui-layer">
+      <p>【PC】「←」「→」キーで移動</p>
+      <p>【スマホ】画面の左右をタッチ</p>
+    </div>
+  </div>
+
+  <script>
+    const canvas = document.getElementById("gameCanvas");
+    const ctx = canvas.getContext("2d");
+    const restartBtn = document.getElementById("restartBtn");
+
+    // プレイヤーの設定
+    const player = {
+      x: 175, // 初期位置 (canvas.width / 2 - width / 2)
+      y: 470, // 下部付近
+      width: 50,
+      height: 50,
+      color: "#00d2ff", // 鮮やかな水色
+      shadowColor: "rgba(0, 210, 255, 0.8)",
+      dx: 0,
+      speed: 7 // 移動スピードを少しアップ
+    };
+
+    // 障害物とゲームの状態
+    let obstacles = [];
+    let frame = 0;
+    let score = 0;
+    let isGameOver = false;
+    let animationId;
+
+    // --- 操作設定 ---
+
+    // 1. PC: キーボード操作
+    document.addEventListener("keydown", (e) => {
+      if (isGameOver) return;
+      if (e.key === "ArrowRight" || e.key === "Right") {
+        player.dx = player.speed;
+      } else if (e.key === "ArrowLeft" || e.key === "Left") {
+        player.dx = -player.speed;
+      }
+    });
+
+    document.addEventListener("keyup", (e) => {
+      if (e.key === "ArrowRight" || e.key === "Right" || e.key === "ArrowLeft" || e.key === "Left") {
+        player.dx = 0;
+      }
+    });
+
+    // 2. スマホ: タッチ操作 (画面左右タップ)
+    canvas.addEventListener("touchstart", (e) => {
+      if (isGameOver) return;
+      e.preventDefault(); // デフォルトの動作（スクロール等）を抑制
+      
+      const canvasRect = canvas.getBoundingClientRect(); // キャンバスの画面上の位置を取得
+      const touchX = e.touches[0].clientX - canvasRect.left; // キャンバス内でのタッチ座標X
+
+      // タッチ位置が画面幅の左半分か右半分かで移動方向を決める
+      if (touchX < canvasRect.width / 2) {
+        player.dx = -player.speed; // 左へ
+      } else {
+        player.dx = player.speed; // 右へ
+      }
+    }, false);
+
+    canvas.addEventListener("touchend", (e) => {
+      if (isGameOver) return;
+      player.dx = 0; // 指を離したら止まる
+    }, false);
+
+
+    // --- 描画・ゲームロジック ---
+
+    // プレイヤーの描画 (ネオン風)
+    function drawPlayer() {
+      ctx.save();
+      ctx.shadowBlur = 15; // 影のぼかし
+      ctx.shadowColor = player.shadowColor; // 影の色（ネオン）
+      ctx.fillStyle = player.color;
+      // 角丸の四角形を描画
+      drawRoundedRect(ctx, player.x, player.y, player.width, player.height, 8);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    // 障害物の描画と移動
+    function handleObstacles() {
+      // フレームごとに障害物を追加（スコアに応じて難易度アップ）
+      let obstacleFrequency = Math.max(15, 50 - Math.floor(score / 100));
+      if (frame % obstacleFrequency === 0) {
+        let size = 30 + Math.random() * 20; // サイズもランダムに
+        let x = Math.random() * (canvas.width - size);
+        obstacles.push({ 
+          x: x, 
+          y: -size, 
+          width: size, 
+          height: size, 
+          speed: 4 + Math.random() * 3 + (score / 500),
+          color: "#ff3f34", // 鮮やかな赤
+          shadowColor: "rgba(255, 63, 52, 0.8)"
+        });
+      }
+
+      for (let i = 0; i < obstacles.length; i++) {
+        let obs = obstacles[i];
+        obs.y += obs.speed;
+
+        ctx.save();
+        ctx.shadowBlur = 10;
+        ctx.shadowColor = obs.shadowColor;
+        ctx.fillStyle = obs.color;
+        drawRoundedRect(ctx, obs.x, obs.y, obs.width, obs.height, 5);
+        ctx.fill();
+        ctx.restore();
+
+        // 衝突判定 (少し判定を甘くしてプレイしやすく)
+        const padding = 5;
+        if (
+          player.x + padding < obs.x + obs.width &&
+          player.x + player.width - padding > obs.x &&
+          player.y + padding < obs.y + obs.height &&
+          player.y + player.height - padding > obs.y
+        ) {
+          isGameOver = true;
+        }
+      }
+
+      // 画面外に出た障害物を削除
+      obstacles = obstacles.filter(obs => obs.y < canvas.height);
+    }
+
+    // スコアの描画
+    function drawScore() {
+      ctx.fillStyle = "#fff";
+      ctx.font = "bold 24px var(--main-font)";
+      ctx.textAlign = "left";
+      ctx.fillText(`SCORE: ${score}`, 20, 40);
+    }
+
+    // ゲームオーバーの表示
+    function showGameOver() {
+      // 半透明のオーバーレイ
+      ctx.fillStyle = "rgba(10, 14, 23, 0.85)";
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+      ctx.fillStyle = "#fff";
+      ctx.textAlign = "center";
+      
+      ctx.font = "bold 40px var(--main-font)";
+      ctx.shadowBlur = 15;
+      ctx.shadowColor = player.shadowColor;
+      ctx.fillText("GAME OVER", canvas.width / 2, canvas.height / 2 - 30);
+      
+      ctx.font = "bold 24px var(--main-font)";
+      ctx.shadowBlur = 0;
+      ctx.fillText(`最終スコア: ${score}`, canvas.width / 2, canvas.height / 2 + 10);
+      
+      restartBtn.style.display = "block"; // ボタンを表示
+    }
+
+    // 角丸四角形を描画するヘルパー関数
+    function drawRoundedRect(ctx, x, y, width, height, radius) {
+      ctx.beginPath();
+      ctx.moveTo(x + radius, y);
+      ctx.lineTo(x + width - radius, y);
+      ctx.quadraticCurveTo(x + width, y, x + width, y + radius);
+      ctx.lineTo(x + width, y + height - radius);
+      ctx.quadraticCurveTo(x + width, y + height, x + width - radius, y + height);
+      ctx.lineTo(x + radius, y + height);
+      ctx.quadraticCurveTo(x, y + height, x, y + height - radius);
+      ctx.lineTo(x, y + radius);
+      ctx.quadraticCurveTo(x, y, x + radius, y);
+      ctx.closePath();
+    }
+
+    // メインループ
+    function update() {
+      if (isGameOver) {
+        showGameOver();
+        return;
+      }
+
+      // キャンバスのクリア
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+      // プレイヤーの移動と壁の判定
+      player.x += player.dx;
+      if (player.x < 0) player.x = 0;
+      if (player.x + player.width > canvas.width) player.x = canvas.width - player.width;
+
+      drawPlayer();
+      handleObstacles();
+      drawScore();
+
+      score++;
+      frame++;
+      animationId = requestAnimationFrame(update);
+    }
+
+    // ゲームリセット関数
+    function resetGame() {
+      player.x = 175;
+      player.dx = 0; // 移動をリセット
+      obstacles = [];
+      score = 0;
+      frame = 0;
+      isGameOver = false;
+      restartBtn.style.display = "none";
+      update();
+    }
+
+    // ゲーム開始
+    update();
+  </script>
+
+</body>
+</html>
